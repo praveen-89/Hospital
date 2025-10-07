@@ -1,0 +1,191 @@
+// Prisma schema for Hospital Windsurf
+// Set your DATABASE_URL in .env before running `npx prisma generate`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Types of appointments a doctor can offer (e.g., Consultation 30m, Follow-up 15m)
+model AppointmentType {
+  id          String        @id @default(cuid())
+  doctorId    String
+  doctor      DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  durationMin Int           @default(30)
+  fee         Int           @default(500)
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  DOCTOR
+  PATIENT
+}
+
+enum AppointmentStatus {
+  PENDING
+  APPROVED
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+// Status for doctors (admin managed)
+enum DoctorStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+model User {
+  id              String           @id @default(cuid())
+  name            String?
+  email           String           @unique
+  hashedPassword  String?
+  role            Role             @default(PATIENT)
+
+  doctorProfile   DoctorProfile?
+  patientProfile  PatientProfile?
+
+  messagesSent    Message[]        @relation("messagesSent")
+  messagesReceived Message[]       @relation("messagesReceived")
+
+  // NextAuth relations
+  accounts        Account[]
+  sessions        Session[]
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+}
+
+model DoctorProfile {
+  id           String        @id @default(cuid())
+  userId       String        @unique
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialty    String
+  bio          String?
+
+  // Extended doctor info
+  experienceYears  Int?      @default(5)
+  rating           Float?    @default(4.6)
+  consultationFee  Int?      @default(500) // in local currency units
+  consultationModes String?  // e.g., "In-clinic, Video, Chat"
+  diabetesCareNotes String?  @db.Text
+
+  // Admin managed status
+  status        DoctorStatus @default(ACTIVE)
+
+  // Offered appointment types
+  appointmentTypes AppointmentType[]
+
+  appointments Appointment[] @relation("doctorAppointments")
+  reports      Report[]
+
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model PatientProfile {
+  id           String        @id @default(cuid())
+  userId       String        @unique
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateOfBirth  DateTime?
+
+  appointments Appointment[] @relation("patientAppointments")
+  reports      Report[]
+
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Appointment {
+  id         String            @id @default(cuid())
+  doctorId   String
+  patientId  String
+  doctor     DoctorProfile     @relation("doctorAppointments", fields: [doctorId], references: [id], onDelete: Cascade)
+  patient    PatientProfile    @relation("patientAppointments", fields: [patientId], references: [id], onDelete: Cascade)
+  startsAt   DateTime
+  endsAt     DateTime
+  status     AppointmentStatus @default(PENDING)
+  notes      String?
+  reports    Report[]
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  @@index([doctorId, startsAt])
+  @@index([patientId, startsAt])
+}
+
+model Report {
+  id            String         @id @default(cuid())
+  appointmentId String?
+  patientId     String
+  doctorId      String
+
+  appointment   Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  patient       PatientProfile  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor        DoctorProfile   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  title         String
+  content       String         @db.Text
+  createdAt     DateTime       @default(now())
+}
+
+model Message {
+  id           String   @id @default(cuid())
+  senderId     String
+  recipientId  String
+  sender       User     @relation("messagesSent", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient    User     @relation("messagesReceived", fields: [recipientId], references: [id], onDelete: Cascade)
+  body         String   @db.Text
+  read         Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([senderId, createdAt])
+  @@index([recipientId, createdAt])
+}
+
+// === NextAuth models ===
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
